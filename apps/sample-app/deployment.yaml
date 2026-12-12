@@ -14,6 +14,8 @@ spec:
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
+        runAsUser: 65532   # distroless "nonroot"; numeric so runAsNonRoot can be checked
+        runAsGroup: 65532
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: sample-app
