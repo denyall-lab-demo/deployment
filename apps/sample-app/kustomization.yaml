@@ -8,4 +8,4 @@ resources:
 images:
   - name: sample-app
     newName: ghcr.io/denyall-lab-demo/sample-app
-    newTag: "cd6da8f31675"
+    newTag: "04a0a20797e3"
