@@ -1,0 +1,11 @@
+# CI of sample-app rewrites newName/newTag on every push to its main branch.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml
+images:
+  - name: sample-app
+    newName: ghcr.io/denyall-dev/sample-app
+    newTag: "latest"

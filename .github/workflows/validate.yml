@@ -1,0 +1,21 @@
+# Every change, by a person or by an app's CI, must still render.
+name: validate
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: kustomize build every app
+        run: |
+          for app in apps/*/; do
+            kubectl kustomize "$app" > /dev/null
+            echo "ok $app"
+          done
