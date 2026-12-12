@@ -7,5 +7,5 @@ resources:
   - ingress.yaml
 images:
   - name: sample-app
-    newName: ghcr.io/denyall-dev/sample-app
-    newTag: "latest"
+    newName: ghcr.io/denyall-lab-demo/sample-app
+    newTag: "cc9acf9d7b4a"
