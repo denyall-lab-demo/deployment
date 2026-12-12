@@ -1,0 +1,80 @@
+# Promotion by pull request: the only way an app's CI changes what runs.
+#
+# An app's CI may not write to main. With its deploy key it force-pushes the
+# branch deploy/<app>, whose apps/<app>/kustomization.yaml carries the new
+# image. This workflow takes exactly two values from it, newName and newTag,
+# checks them, applies them to the current main, renders the app, and opens
+# (or updates) one pull request per app: "deploy: <app> <tag>". Anything else
+# the branch changes is ignored, so a compromised app CI can propose an image
+# of its own organization and nothing more.
+#
+# The pull request is merged right away unless the repository variable
+# AUTO_MERGE is "false": then it waits for a person, which is how a manual
+# approval for production looks in GitOps.
+name: promote
+
+on:
+  push:
+    branches: ["deploy/**"]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency: promote-${{ github.ref_name }}
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Promote
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST: ${{ github.ref_name }}
+          OWNER: ${{ github.repository_owner }}
+          AUTO_MERGE: ${{ vars.AUTO_MERGE || 'true' }}
+        run: |
+          set -euo pipefail
+          app="${REQUEST#deploy/}"
+          [[ "$app" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || { echo "::error::bad app name: $app"; exit 1; }
+          file="apps/$app/kustomization.yaml"
+          [ -f "$file" ] || { echo "::error::$file does not exist on main; add the app by pull request first"; exit 1; }
+
+          git fetch -q origin "$REQUEST"
+          proposed="$(git show "origin/$REQUEST:$file")"
+          name="$(printf '%s\n' "$proposed" | sed -nE 's/^\s*newName:\s*"?([^"[:space:]]+)"?.*/\1/p' | head -1)"
+          tag="$(printf '%s\n' "$proposed" | sed -nE 's/^\s*newTag:\s*"?([^"[:space:]]+)"?.*/\1/p' | head -1)"
+          owner="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          [[ "$name" =~ ^ghcr\.io/${owner}/[a-z0-9._/-]+$ ]] || { echo "::error::image $name is not in ghcr.io/$owner"; exit 1; }
+          [[ "$tag" =~ ^[A-Za-z0-9._-]{1,64}$ && "$tag" != latest ]] || { echo "::error::bad tag: $tag"; exit 1; }
+
+          branch="promote/$app"
+          git checkout -q -B "$branch"
+          sed -i -E "s|^(\s*newName:).*|\1 ${name}|; s|^(\s*newTag:).*|\1 \"${tag}\"|" "$file"
+          kubectl kustomize "apps/$app" > /dev/null
+          if git diff --quiet; then
+            echo "main already runs $name:$tag"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -qam "deploy: $app $tag"
+            git push -qf origin "$branch"
+            title="deploy: $app $tag"
+            body="Image \`$name:$tag\`, proposed by the CI of $app through \`$REQUEST\`. Only newName/newTag were taken from it; rendered with kubectl kustomize."
+            if gh pr view "$branch" --json state -q .state 2>/dev/null | grep -q OPEN; then
+              gh pr edit "$branch" --title "$title" --body "$body"
+            else
+              gh pr create --base main --head "$branch" --title "$title" --body "$body"
+            fi
+            if [ "$AUTO_MERGE" != false ]; then
+              gh pr merge "$branch" --squash --delete-branch \
+                || echo "::notice::Not merged now (a review or check is required); it waits in the pull request."
+            else
+              echo "::notice::AUTO_MERGE=false: the pull request waits for a review."
+            fi
+          fi
+          git push -q origin --delete "$REQUEST"
